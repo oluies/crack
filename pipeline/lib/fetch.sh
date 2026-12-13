@@ -119,12 +119,36 @@ fetch_ecb() {
   done
 }
 
+# Vad ett permanent svar från Oil Bulletin faktiskt betyder. 403 och 404 kommer
+# ut ur samma retry-gren men har inte samma orsak, och att bunta ihop dem kostade
+# en diagnos: CI föll 2026-12-13 med "403 (permanent)" under ett meddelande som
+# bara talade om roterade UUID:n, så felsökningen började i sources.env. UUID:t
+# var oförändrat — samma URL svarade 200 från en utvecklingsmaskin med vanlig
+# curl samma dag. Det var kommissionens sida som nekade just den avsändaren.
+ob_diagnosis() {
+  case "${LAST_CODE:-}" in
+    404|410)
+      printf '%s' "UUID:t roteras när kommissionen republicerar — hämta det aktuella
+     från $OB_PAGE och uppdatera OB_UUID i pipeline/sources.env." ;;
+    401|403)
+      printf '%s' "Förfrågan nekades; dokumentet saknas inte. UUID:t behöver
+     alltså troligen INTE bytas — kontrollera först genom att hämta samma URL
+     från en annan maskin:
+       curl -sIL -o /dev/null -w '%{http_code}\\n' \"\$OB_URL\"
+     Svarar den 200 där men $LAST_CODE här, nekas den här avsändaren snarare än
+     att dokumentet är borta. GitHub-Actions-körningar ligger i det facket:
+     kommissionens sida avvisar en del datacenter-adresser." ;;
+    *)
+      printf '%s' "Vid 404: UUID:t roteras när kommissionen republicerar — hämta
+     det aktuella från $OB_PAGE och uppdatera OB_UUID i pipeline/sources.env." ;;
+  esac
+}
+
 fetch_oilbulletin() {
   retry "Oil Bulletin" http_get "$OB_URL" "$WORK/$OB_FILE" -L \
     || die "Oil Bulletin: svar ${LAST_CODE:-nätverksfel}$(
               [ "${RETRY_FATAL:-0}" = 1 ] && printf ' (permanent)' || printf ' efter 4 försök').
-     Vid 404: UUID:t roteras när kommissionen republicerar — hämta det aktuella
-     från $OB_PAGE och uppdatera OB_UUID i pipeline/sources.env."
+     $(ob_diagnosis)"
   # Ett omutfärdat UUID serveras ofta som en HTML-felsida med HTTP 200, vilket
   # annars når read_xlsx som ett obegripligt parse-fel.
   case "$(file -b --mime-type "$WORK/$OB_FILE")" in
